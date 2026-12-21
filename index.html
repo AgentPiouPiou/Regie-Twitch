@@ -6,40 +6,52 @@
 <title>Régie</title>
 <style>
 :root{--bg:#f2f1f6;--card:#fff;--ink:#191622;--live:#d92d3a;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#141219;--card:#24212d;--ink:#f3f1f8}}
+@media(prefers-color-scheme:dark){:root{--bg:#121016;--card:#23202b;--ink:#f3f1f8}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
-main{max-width:40rem;margin:auto;padding:1rem}
-input{width:100%;font:700 2rem system-ui;text-align:center;letter-spacing:.3em;padding:.4rem;border:2px solid var(--ink);border-radius:12px;background:var(--card);color:var(--ink)}
-#scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
-#scenes button{font:700 1rem system-ui;padding:4px;overflow-wrap:anywhere;border:3px solid transparent;border-radius:12px;background:var(--card);color:var(--ink);cursor:pointer}
-#scenes img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px;margin-bottom:4px}
-#scenes button.on{background:var(--live);color:#fff}
+main{max-width:70rem;margin:auto;padding:.6rem}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:2px solid transparent;border-radius:10px;padding:.6rem}
+input,select{width:100%}
+button{font-weight:700;cursor:pointer;overflow-wrap:anywhere}
+button.on{background:var(--live);color:#fff}
+img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px}
+#pgm{border:4px solid var(--live)}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0}.row>button{flex:1 1 9rem}
+#scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr));gap:.6rem}
+#scenes.small{grid-template-columns:1fr 1fr}
+#scenes button{padding:4px}#scenes button.on{border-color:var(--live)}
+.son{display:grid;grid-template-columns:8rem 1fr;gap:.5rem;align-items:center;margin:.4rem 0}
+h2{font-size:1.1rem;margin:1rem 0 .3rem}
 body.obs{background:transparent}
 #info{position:fixed;left:8px;top:8px;background:#000c;color:#fff;padding:6px 12px;border-radius:6px}
 </style>
 </head>
 <body>
 <main>
-  <label for="id">ID de ta régie</label>
-  <input id="id" inputmode="numeric" maxlength="5" placeholder="12345">
-  <p id="status" role="status">Entre tes 5 chiffres.</p>
-  <div id="scenes"></div>
+  <input id="id" inputmode="numeric" maxlength="5" placeholder="Ton ID à 5 chiffres" aria-label="ID à 5 chiffres">
+  <p id="status" role="status"></p>
+  <div id="panel" hidden>
+    <img id="pgm" alt="Vue à l’antenne">
+    <div class="row" id="outs"></div>
+    <h2>Scènes</h2>
+    <div class="row"><button id="zoom">Grandes / petites vues</button><button id="multi">Charger les scènes sur le PC</button></div>
+    <div id="scenes"></div>
+    <h2>Transition</h2><select id="trans"></select>
+    <h2>Son</h2><div id="audio"></div>
+    <h2>Sources de la scène à l’antenne</h2><div class="row" id="items"></div>
+  </div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
-const ROOT = 'regie-obs-v2/';
+const ROOT = 'regie-obs-v3/';
 const query = location.search.slice(1).split('&')[0];
-// lu dans l'adresse entière pour ne pas couper un mot de passe contenant #
 const cut = location.href.indexOf('&ws=');
 let password = cut < 0 ? '' : location.href.slice(cut + 4);
 try { password = decodeURIComponent(password); } catch {}
-password = password.trim();
 const $ = id => document.getElementById(id);
-window.obsstudio ? obsSide(query, password) : phone();
+window.obsstudio ? obsSide(query, password.trim()) : phone();
 
-// Côté OBS : lit les scènes, les photographie et exécute les changements
 function obsSide(id, pass){
   document.body.className = 'obs';
   document.body.innerHTML = '<div id="info"></div>';
@@ -49,24 +61,48 @@ function obsSide(id, pass){
   };
   if(!/^\d{5}$/.test(id)) return note('Ajoute ?12345 (ton ID) à la fin de l’adresse.');
   const topic = ROOT + id + '/';
-  const client = mqtt.connect(BROKER, {will:{topic:topic + 'state', payload:'', retain:true}});
-  let ws, ready = false, watched = 0, n = 0;
+  const client = mqtt.connect(BROKER);
+  const ALLOWED = ['SetCurrentProgramScene','StartStream','StopStream','StartRecord','StopRecord','ToggleRecordPause','StartReplayBuffer','SaveReplayBuffer','ToggleVirtualCam','ToggleInputMute','SetInputVolume','SetSceneItemEnabled','SetCurrentSceneTransition','OpenVideoMixProjector'];
+  let ws, ready = false, watched = 0, n = 0, names = [], current = '', turn = 0;
   const pending = {};
   const hash = async t => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))));
-  const request = (requestType, requestData) => new Promise(ok => {
+  const ask = (requestType, requestData) => new Promise(ok => {
+    if(!ready) return ok(null);
     const requestId = String(++n);
     pending[requestId] = ok;
-    setTimeout(() => { delete pending[requestId]; ok(null); }, 5000);
+    setTimeout(() => { delete pending[requestId]; ok(null); }, 4000);
     ws.send(JSON.stringify({op:6, d:{requestType, requestId, requestData}}));
   });
-  let names = [];
-  async function send(){
-    if(!ready) return;
-    const r = await request('GetSceneList');
-    if(!r) return;
-    names = r.scenes.map(x => x.sceneName).reverse();
-    client.publish(topic + 'state', JSON.stringify({scenes:names, current:r.currentProgramSceneName}), {retain:true});
+  async function state(){
+    const list = await ask('GetSceneList');
+    if(!list) return;
+    names = list.scenes.map(x => x.sceneName).reverse();
+    current = list.currentProgramSceneName;
+    const [stream, record, replay, cam, trans, inputs, items, stats] = await Promise.all([
+      ask('GetStreamStatus'), ask('GetRecordStatus'), ask('GetReplayBufferStatus'), ask('GetVirtualCamStatus'),
+      ask('GetSceneTransitionList'), ask('GetInputList'), ask('GetSceneItemList', {sceneName:current}), ask('GetStats')]);
+    const audio = (await Promise.all((inputs?.inputs || []).map(async ({inputName}) => {
+      const mute = await ask('GetInputMute', {inputName});
+      if(!mute) return null;
+      const vol = await ask('GetInputVolume', {inputName});
+      return {name:inputName, muted:mute.inputMuted, vol:vol?.inputVolumeMul ?? 1};
+    }))).filter(Boolean);
+    client.publish(topic + 'state', JSON.stringify({scenes:names, current, stream, record, replay, cam, audio, stats,
+      trans:trans?.transitions.map(t => t.transitionName) || [], tr:trans?.currentSceneTransitionName,
+      items:items?.sceneItems.map(i => ({id:i.sceneItemId, name:i.sourceName, on:i.sceneItemEnabled})).reverse() || []}));
   }
+  async function shot(sceneName, width){
+    const r = await ask('GetSourceScreenshot', {sourceName:sceneName, imageFormat:'jpg', imageWidth:width, imageCompressionQuality:55});
+    if(r) client.publish(topic + (width > 400 ? 'pgm' : 'shot'), JSON.stringify({name:sceneName, img:r.imageData}));
+  }
+  (async function loop(){
+    if(ready && Date.now() - watched < 12000){
+      await shot(current, 640);
+      for(let i = 0; i < 2 && names.length; i++) await shot(names[turn++ % names.length], 384);
+      await state();
+    }
+    setTimeout(loop, 800);
+  })();
   function connect(){
     ws = new WebSocket('ws://127.0.0.1:4455');
     ws.onmessage = async e => {
@@ -74,86 +110,117 @@ function obsSide(id, pass){
       if(op === 0){
         const auth = d.authentication && await hash(await hash(pass + d.authentication.salt) + d.authentication.challenge);
         ws.send(JSON.stringify({op:1, d:{rpcVersion:1, authentication:auth, eventSubscriptions:4}}));
-      } else if(op === 2){ ready = true; send(); note('Régie ' + id + ' connectée', 6000); }
-      else if(op === 5) send();
+      } else if(op === 2){ ready = true; state(); note('Régie ' + id + ' connectée', 6000); }
+      else if(op === 5) state();
       else if(op === 7) pending[d.requestId]?.(d.requestStatus.result ? d.responseData || {} : null);
     };
     ws.onclose = e => {
       ready = false;
-      note(e.code === 4009 ? 'Mot de passe refusé (' + pass.length + ' caractères lus dans l’adresse).' : 'WebSocket OBS introuvable : active-le dans le menu Outils.');
-      client.publish(topic + 'state', JSON.stringify({error:'La page ne parvient pas à se connecter à OBS.'}), {retain:true});
+      note(e.code === 4009 ? 'WebSocket : désactive l’authentification.' : 'WebSocket OBS introuvable : menu Outils.');
       setTimeout(connect, 5000);
     };
   }
   connect();
-  client.on('connect', () => { client.subscribe(topic + 'cmd'); send(); });
+  client.on('connect', () => client.subscribe(topic + 'cmd'));
   client.on('message', async (t, data) => {
-    const text = data.toString();
     watched = Date.now();
-    if(!ready) return;
-    if(text.startsWith('scene:')) await request('SetCurrentProgramScene', {sceneName:text.slice(6)});
-    send();
+    const {r, d} = JSON.parse(data.toString());
+    if(ALLOWED.includes(r)){ await ask(r, d); setTimeout(state, 300); }
   });
-  // aperçus envoyés seulement quand un téléphone regarde
-  (async function shoot(){
-    for(const name of names){
-      if(!ready || Date.now() - watched > 12000) break;
-      const r = await request('GetSourceScreenshot', {sourceName:name, imageFormat:'jpg', imageWidth:320, imageCompressionQuality:50});
-      if(r) client.publish(topic + 'shot', JSON.stringify({name, img:r.imageData}));
-    }
-    setTimeout(shoot, 2000);
-  })();
 }
 
-// Côté téléphone : affiche les scènes et leurs aperçus
 function phone(){
   const client = mqtt.connect(BROKER);
-  let id = '', timer, shots = {}, cards = {};
+  let id = '', seen = 0, shots = {}, cards = {}, drawn = {}, touching = false, armed = '', last;
   const say = t => $('status').textContent = t;
-  const ping = () => { if(id && client.connected && !document.hidden) client.publish(ROOT + id + '/cmd', 'watch'); };
+  const send = (r, d) => id && client.publish(ROOT + id + '/cmd', JSON.stringify({r, d}));
   function join(){
-    if(id) client.unsubscribe([ROOT + id + '/state', ROOT + id + '/shot']);
-    id = ''; shots = {}; cards = {};
-    clearTimeout(timer);
-    $('scenes').replaceChildren();
-    const value = $('id').value;
-    if(!/^\d{5}$/.test(value)) return say('Entre tes 5 chiffres.');
-    id = value;
+    if(id) client.unsubscribe(ROOT + id + '/+');
+    id = ''; shots = {}; drawn = {}; seen = 0;
+    $('panel').hidden = true;
+    if(!/^\d{5}$/.test($('id').value)) return say('Entre tes 5 chiffres.');
+    id = $('id').value;
     try { localStorage.setItem('regie-id', id); } catch {}
     say('Recherche d’OBS…');
-    if(!client.connected) return;
-    client.subscribe([ROOT + id + '/state', ROOT + id + '/shot'], ping);
-    timer = setTimeout(() => say('OBS introuvable. Vérifie l’ID et la source navigateur.'), 8000);
+    if(client.connected) client.subscribe([ROOT + id + '/state', ROOT + id + '/pgm', ROOT + id + '/shot'], () => send('watch'));
+  }
+  function button(parent, label, on, action, confirm){
+    const b = document.createElement('button');
+    b.textContent = label;
+    if(on) b.className = 'on';
+    b.onclick = () => {
+      if(!confirm || armed === label){ armed = ''; return action(); }
+      armed = label; b.textContent = 'Confirmer ?';
+      setTimeout(() => { if(armed === label){ armed = ''; drawn = {}; } }, 3000);
+    };
+    $(parent).append(b);
+    return b;
+  }
+  // ne redessine une zone que si elle a changé
+  function zone(el, value, build){
+    const key = JSON.stringify(value);
+    if(drawn[el] === key) return;
+    drawn[el] = key; $(el).replaceChildren(); build();
+  }
+  function draw(s){
+    const live = s.stream?.outputActive, rec = s.record?.outputActive, paused = s.record?.outputPaused;
+    const lost = s.stream?.outputTotalFrames ? (100 * s.stream.outputSkippedFrames / s.stream.outputTotalFrames).toFixed(1) : 0;
+    say((live ? '🔴 En live ' + s.stream.outputTimecode.slice(0,8) + ', ' + lost + ' % d’images perdues' : 'Hors ligne') +
+      (rec ? '. Enregistrement ' + s.record.outputTimecode.slice(0,8) : '') +
+      (s.stats ? '. ' + Math.round(s.stats.activeFps) + ' i/s, CPU ' + Math.round(s.stats.cpuUsage) + ' %' : ''));
+    if(!armed) zone('outs', [live, rec, paused, s.replay?.outputActive, s.cam?.outputActive], () => {
+      button('outs', live ? 'Arrêter le live' : 'Lancer le live', live, () => send(live ? 'StopStream' : 'StartStream'), true);
+      button('outs', rec ? 'Arrêter l’enregistrement' : 'Enregistrer', rec, () => send(rec ? 'StopRecord' : 'StartRecord'), true);
+      if(rec) button('outs', paused ? 'Reprendre' : 'Pause', paused, () => send('ToggleRecordPause'));
+      if(s.replay) button('outs', s.replay.outputActive ? 'Sauver le replay' : 'Activer le replay', false,
+        () => send(s.replay.outputActive ? 'SaveReplayBuffer' : 'StartReplayBuffer'));
+      if(s.cam) button('outs', 'Caméra virtuelle', s.cam.outputActive, () => send('ToggleVirtualCam'));
+    });
+    zone('scenes', [s.scenes, s.current], () => {
+      cards = {};
+      for(const name of s.scenes){
+        const b = button('scenes', '', name === s.current, () => send('SetCurrentProgramScene', {sceneName:name}));
+        const img = cards[name] = document.createElement('img');
+        img.alt = '';
+        if(shots[name]) img.src = shots[name];
+        b.append(img, name);
+      }
+    });
+    zone('trans', [s.trans, s.tr], () => s.trans.forEach(t => $('trans').add(new Option(t, t, false, t === s.tr))));
+    if(!touching) zone('audio', s.audio, () => s.audio.forEach(a => {
+      const row = document.createElement('div'), range = document.createElement('input');
+      row.className = 'son'; row.id = 'son' + $('audio').children.length;
+      $('audio').append(row);
+      button(row.id, (a.muted ? '🔇 ' : '🔊 ') + a.name, a.muted, () => send('ToggleInputMute', {inputName:a.name}));
+      Object.assign(range, {type:'range', min:0, max:1, step:.01, value:Math.cbrt(a.vol), ariaLabel:'Volume ' + a.name});
+      range.onpointerdown = () => touching = true;
+      range.onpointerup = range.onpointercancel = range.onchange = () => touching = false;
+      range.oninput = () => send('SetInputVolume', {inputName:a.name, inputVolumeMul:Math.min(1, range.value ** 3)});
+      row.append(range);
+    }));
+    zone('items', [s.current, s.items], () => s.items.forEach(i =>
+      button('items', (i.on ? '👁 ' : 'Masqué : ') + i.name, false, () => send('SetSceneItemEnabled', {sceneName:s.current, sceneItemId:i.id, sceneItemEnabled:!i.on}))));
   }
   client.on('connect', join);
-  client.on('offline', () => say('Connexion perdue, nouvel essai…'));
   client.on('message', (t, data) => {
-    if(t === ROOT + id + '/shot'){
-      const {name, img} = JSON.parse(data.toString());
-      shots[name] = img;
-      if(cards[name]) cards[name].src = img;
-      return;
-    }
-    if(t !== ROOT + id + '/state') return;
-    clearTimeout(timer);
-    $('scenes').replaceChildren(); cards = {};
-    if(!data.length) return say('OBS est déconnecté.');
-    const {scenes, current, error} = JSON.parse(data.toString());
-    if(error) return say(error);
-    say('À l’antenne : ' + current);
-    for(const name of scenes){
-      const b = document.createElement('button'), img = document.createElement('img'), label = document.createElement('span');
-      label.textContent = name;
-      img.alt = '';
-      if(shots[name]) img.src = shots[name];
-      cards[name] = img;
-      if(name === current) b.className = 'on';
-      b.onclick = () => client.publish(ROOT + id + '/cmd', 'scene:' + name);
-      b.append(img, label);
-      $('scenes').append(b);
+    if(!t.startsWith(ROOT + id + '/')) return;
+    const m = JSON.parse(data.toString());
+    seen = Date.now();
+    if(t.endsWith('/state')){ $('panel').hidden = false; draw(m); }
+    else {
+      shots[m.name] = m.img;
+      if(t.endsWith('/pgm')) $('pgm').src = m.img;
+      if(cards[m.name]) cards[m.name].src = m.img;
     }
   });
-  setInterval(ping, 5000);
+  setInterval(() => {
+    if(document.hidden) return;
+    send('watch');
+    if(id && seen && Date.now() - seen > 12000) say('⚠️ OBS ne répond plus : l’affichage n’est plus à jour.');
+  }, 4000);
+  $('trans').onchange = () => send('SetCurrentSceneTransition', {transitionName:$('trans').value});
+  $('zoom').onclick = () => $('scenes').classList.toggle('small');
+  $('multi').onclick = () => send('OpenVideoMixProjector', {videoMixType:'OBS_WEBSOCKET_VIDEO_MIX_TYPE_MULTIVIEW', monitorIndex:-1});
   let saved = '';
   try { saved = localStorage.getItem('regie-id') || ''; } catch {}
   $('id').value = /^\d{5}$/.test(query) ? query : saved;
