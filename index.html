@@ -30,9 +30,14 @@ body.obs{background:transparent}
 <script>
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
 const ROOT = 'regie-obs-v2/';
-const [query, password = ''] = location.search.slice(1).split('&ws=');
+const query = location.search.slice(1).split('&')[0];
+// lu dans l'adresse entière pour ne pas couper un mot de passe contenant #
+const cut = location.href.indexOf('&ws=');
+let password = cut < 0 ? '' : location.href.slice(cut + 4);
+try { password = decodeURIComponent(password); } catch {}
+password = password.trim();
 const $ = id => document.getElementById(id);
-window.obsstudio ? obsSide(query, decodeURIComponent(password)) : phone();
+window.obsstudio ? obsSide(query, password) : phone();
 
 // Côté OBS : lit les scènes, les photographie et exécute les changements
 function obsSide(id, pass){
@@ -75,7 +80,7 @@ function obsSide(id, pass){
     };
     ws.onclose = e => {
       ready = false;
-      note(e.code === 4009 ? 'Mot de passe WebSocket refusé.' : 'WebSocket OBS introuvable : active-le dans le menu Outils.');
+      note(e.code === 4009 ? 'Mot de passe refusé (' + pass.length + ' caractères lus dans l’adresse).' : 'WebSocket OBS introuvable : active-le dans le menu Outils.');
       client.publish(topic + 'state', JSON.stringify({error:'La page ne parvient pas à se connecter à OBS.'}), {retain:true});
       setTimeout(connect, 5000);
     };
