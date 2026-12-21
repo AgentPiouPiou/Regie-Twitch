@@ -12,7 +12,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans
 main{max-width:40rem;margin:auto;padding:1rem}
 input{width:100%;font:700 2rem system-ui;text-align:center;letter-spacing:.3em;padding:.4rem;border:2px solid var(--ink);border-radius:12px;background:var(--card);color:var(--ink)}
 #scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
-#scenes button{aspect-ratio:16/9;font:700 1.05rem system-ui;padding:.5rem;overflow-wrap:anywhere;border:3px solid transparent;border-radius:12px;background:var(--card);color:var(--ink);cursor:pointer}
+#scenes button{font:700 1rem system-ui;padding:4px;overflow-wrap:anywhere;border:3px solid transparent;border-radius:12px;background:var(--card);color:var(--ink);cursor:pointer}
+#scenes img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px;margin-bottom:4px}
 #scenes button.on{background:var(--live);color:#fff}
 body.obs{background:transparent}
 #info{position:fixed;left:8px;top:8px;background:#000c;color:#fff;padding:6px 12px;border-radius:6px}
@@ -28,13 +29,13 @@ body.obs{background:transparent}
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
-const ROOT = 'regie-obs-v1/';
-const query = location.search.slice(1);
+const ROOT = 'regie-obs-v2/';
+const [query, password = ''] = location.search.slice(1).split('&ws=');
 const $ = id => document.getElementById(id);
-window.obsstudio ? obsSide(query) : phone();
+window.obsstudio ? obsSide(query, decodeURIComponent(password)) : phone();
 
-// Côté OBS : publie les scènes et exécute les changements
-function obsSide(id){
+// Côté OBS : lit les scènes, les photographie et exécute les changements
+function obsSide(id, pass){
   document.body.className = 'obs';
   document.body.innerHTML = '<div id="info"></div>';
   const note = (t, ms) => {
@@ -42,59 +43,112 @@ function obsSide(id){
     if(ms) setTimeout(() => $('info').hidden = true, ms);
   };
   if(!/^\d{5}$/.test(id)) return note('Ajoute ?12345 (ton ID) à la fin de l’adresse.');
-  const state = ROOT + id + '/state', cmd = ROOT + id + '/cmd';
-  const client = mqtt.connect(BROKER, {will:{topic:state, payload:'', retain:true}});
-  const send = () => window.obsstudio.getScenes(scenes =>
-    window.obsstudio.getCurrentScene(current =>
-      client.publish(state, JSON.stringify({scenes, current:current.name}), {retain:true})));
-  client.on('connect', () => { client.subscribe(cmd); send(); note('Régie ' + id + ' connectée', 6000); });
-  client.on('message', (topic, data) => {
-    const text = data.toString();
-    if(text.startsWith('scene:')) window.obsstudio.setCurrentScene(text.slice(6));
-    setTimeout(send, 300);
+  const topic = ROOT + id + '/';
+  const client = mqtt.connect(BROKER, {will:{topic:topic + 'state', payload:'', retain:true}});
+  let ws, ready = false, watched = 0, n = 0;
+  const pending = {};
+  const hash = async t => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))));
+  const request = (requestType, requestData) => new Promise(ok => {
+    const requestId = String(++n);
+    pending[requestId] = ok;
+    setTimeout(() => { delete pending[requestId]; ok(null); }, 5000);
+    ws.send(JSON.stringify({op:6, d:{requestType, requestId, requestData}}));
   });
-  addEventListener('obsSceneChanged', send);
-  addEventListener('obsSceneListChanged', send);
-  setInterval(() => client.connected && send(), 10000);
+  let names = [];
+  async function send(){
+    if(!ready) return;
+    const r = await request('GetSceneList');
+    if(!r) return;
+    names = r.scenes.map(x => x.sceneName).reverse();
+    client.publish(topic + 'state', JSON.stringify({scenes:names, current:r.currentProgramSceneName}), {retain:true});
+  }
+  function connect(){
+    ws = new WebSocket('ws://127.0.0.1:4455');
+    ws.onmessage = async e => {
+      const {op, d} = JSON.parse(e.data);
+      if(op === 0){
+        const auth = d.authentication && await hash(await hash(pass + d.authentication.salt) + d.authentication.challenge);
+        ws.send(JSON.stringify({op:1, d:{rpcVersion:1, authentication:auth, eventSubscriptions:4}}));
+      } else if(op === 2){ ready = true; send(); note('Régie ' + id + ' connectée', 6000); }
+      else if(op === 5) send();
+      else if(op === 7) pending[d.requestId]?.(d.requestStatus.result ? d.responseData || {} : null);
+    };
+    ws.onclose = e => {
+      ready = false;
+      note(e.code === 4009 ? 'Mot de passe WebSocket refusé.' : 'WebSocket OBS introuvable : active-le dans le menu Outils.');
+      client.publish(topic + 'state', JSON.stringify({error:'La page ne parvient pas à se connecter à OBS.'}), {retain:true});
+      setTimeout(connect, 5000);
+    };
+  }
+  connect();
+  client.on('connect', () => { client.subscribe(topic + 'cmd'); send(); });
+  client.on('message', async (t, data) => {
+    const text = data.toString();
+    watched = Date.now();
+    if(!ready) return;
+    if(text.startsWith('scene:')) await request('SetCurrentProgramScene', {sceneName:text.slice(6)});
+    send();
+  });
+  // aperçus envoyés seulement quand un téléphone regarde
+  (async function shoot(){
+    for(const name of names){
+      if(!ready || Date.now() - watched > 12000) break;
+      const r = await request('GetSourceScreenshot', {sourceName:name, imageFormat:'jpg', imageWidth:320, imageCompressionQuality:50});
+      if(r) client.publish(topic + 'shot', JSON.stringify({name, img:r.imageData}));
+    }
+    setTimeout(shoot, 2000);
+  })();
 }
 
-// Côté téléphone : affiche les scènes
+// Côté téléphone : affiche les scènes et leurs aperçus
 function phone(){
   const client = mqtt.connect(BROKER);
-  let id = '', timer;
+  let id = '', timer, shots = {}, cards = {};
   const say = t => $('status').textContent = t;
+  const ping = () => { if(id && client.connected && !document.hidden) client.publish(ROOT + id + '/cmd', 'watch'); };
   function join(){
-    const value = $('id').value;
-    if(id) client.unsubscribe(ROOT + id + '/state');
-    id = '';
+    if(id) client.unsubscribe([ROOT + id + '/state', ROOT + id + '/shot']);
+    id = ''; shots = {}; cards = {};
     clearTimeout(timer);
     $('scenes').replaceChildren();
+    const value = $('id').value;
     if(!/^\d{5}$/.test(value)) return say('Entre tes 5 chiffres.');
     id = value;
     try { localStorage.setItem('regie-id', id); } catch {}
     say('Recherche d’OBS…');
     if(!client.connected) return;
-    client.subscribe(ROOT + id + '/state');
-    client.publish(ROOT + id + '/cmd', 'state');
-    timer = setTimeout(() => say('OBS introuvable. Vérifie l’ID et la source navigateur.'), 6000);
+    client.subscribe([ROOT + id + '/state', ROOT + id + '/shot'], ping);
+    timer = setTimeout(() => say('OBS introuvable. Vérifie l’ID et la source navigateur.'), 8000);
   }
   client.on('connect', join);
   client.on('offline', () => say('Connexion perdue, nouvel essai…'));
-  client.on('message', (topic, data) => {
-    if(topic !== ROOT + id + '/state') return;
+  client.on('message', (t, data) => {
+    if(t === ROOT + id + '/shot'){
+      const {name, img} = JSON.parse(data.toString());
+      shots[name] = img;
+      if(cards[name]) cards[name].src = img;
+      return;
+    }
+    if(t !== ROOT + id + '/state') return;
     clearTimeout(timer);
-    $('scenes').replaceChildren();
+    $('scenes').replaceChildren(); cards = {};
     if(!data.length) return say('OBS est déconnecté.');
-    const {scenes, current} = JSON.parse(data.toString());
+    const {scenes, current, error} = JSON.parse(data.toString());
+    if(error) return say(error);
     say('À l’antenne : ' + current);
     for(const name of scenes){
-      const b = document.createElement('button');
-      b.textContent = name;
+      const b = document.createElement('button'), img = document.createElement('img'), label = document.createElement('span');
+      label.textContent = name;
+      img.alt = '';
+      if(shots[name]) img.src = shots[name];
+      cards[name] = img;
       if(name === current) b.className = 'on';
       b.onclick = () => client.publish(ROOT + id + '/cmd', 'scene:' + name);
+      b.append(img, label);
       $('scenes').append(b);
     }
   });
+  setInterval(ping, 5000);
   let saved = '';
   try { saved = localStorage.getItem('regie-id') || ''; } catch {}
   $('id').value = /^\d{5}$/.test(query) ? query : saved;
