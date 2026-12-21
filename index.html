@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Régie</title>
+<style>
+:root{--bg:#f2f1f6;--card:#fff;--ink:#191622;--live:#d92d3a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141219;--card:#24212d;--ink:#f3f1f8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:40rem;margin:auto;padding:1rem}
+input{width:100%;font:700 2rem system-ui;text-align:center;letter-spacing:.3em;padding:.4rem;border:2px solid var(--ink);border-radius:12px;background:var(--card);color:var(--ink)}
+#scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
+#scenes button{aspect-ratio:16/9;font:700 1.05rem system-ui;padding:.5rem;overflow-wrap:anywhere;border:3px solid transparent;border-radius:12px;background:var(--card);color:var(--ink);cursor:pointer}
+#scenes button.on{background:var(--live);color:#fff}
+body.obs{background:transparent}
+#info{position:fixed;left:8px;top:8px;background:#000c;color:#fff;padding:6px 12px;border-radius:6px}
+</style>
+</head>
+<body>
+<main>
+  <label for="id">ID de ta régie</label>
+  <input id="id" inputmode="numeric" maxlength="5" placeholder="12345">
+  <p id="status" role="status">Entre tes 5 chiffres.</p>
+  <div id="scenes"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const ROOT = 'regie-obs-v1/';
+const query = location.search.slice(1);
+const $ = id => document.getElementById(id);
+window.obsstudio ? obsSide(query) : phone();
+
+// Côté OBS : publie les scènes et exécute les changements
+function obsSide(id){
+  document.body.className = 'obs';
+  document.body.innerHTML = '<div id="info"></div>';
+  const note = (t, ms) => {
+    $('info').textContent = t; $('info').hidden = false;
+    if(ms) setTimeout(() => $('info').hidden = true, ms);
+  };
+  if(!/^\d{5}$/.test(id)) return note('Ajoute ?12345 (ton ID) à la fin de l’adresse.');
+  const state = ROOT + id + '/state', cmd = ROOT + id + '/cmd';
+  const client = mqtt.connect(BROKER, {will:{topic:state, payload:'', retain:true}});
+  const send = () => window.obsstudio.getScenes(scenes =>
+    window.obsstudio.getCurrentScene(current =>
+      client.publish(state, JSON.stringify({scenes, current:current.name}), {retain:true})));
+  client.on('connect', () => { client.subscribe(cmd); send(); note('Régie ' + id + ' connectée', 6000); });
+  client.on('message', (topic, data) => {
+    const text = data.toString();
+    if(text.startsWith('scene:')) window.obsstudio.setCurrentScene(text.slice(6));
+    setTimeout(send, 300);
+  });
+  addEventListener('obsSceneChanged', send);
+  addEventListener('obsSceneListChanged', send);
+  setInterval(() => client.connected && send(), 10000);
+}
+
+// Côté téléphone : affiche les scènes
+function phone(){
+  const client = mqtt.connect(BROKER);
+  let id = '', timer;
+  const say = t => $('status').textContent = t;
+  function join(){
+    const value = $('id').value;
+    if(id) client.unsubscribe(ROOT + id + '/state');
+    id = '';
+    clearTimeout(timer);
+    $('scenes').replaceChildren();
+    if(!/^\d{5}$/.test(value)) return say('Entre tes 5 chiffres.');
+    id = value;
+    try { localStorage.setItem('regie-id', id); } catch {}
+    say('Recherche d’OBS…');
+    if(!client.connected) return;
+    client.subscribe(ROOT + id + '/state');
+    client.publish(ROOT + id + '/cmd', 'state');
+    timer = setTimeout(() => say('OBS introuvable. Vérifie l’ID et la source navigateur.'), 6000);
+  }
+  client.on('connect', join);
+  client.on('offline', () => say('Connexion perdue, nouvel essai…'));
+  client.on('message', (topic, data) => {
+    if(topic !== ROOT + id + '/state') return;
+    clearTimeout(timer);
+    $('scenes').replaceChildren();
+    if(!data.length) return say('OBS est déconnecté.');
+    const {scenes, current} = JSON.parse(data.toString());
+    say('À l’antenne : ' + current);
+    for(const name of scenes){
+      const b = document.createElement('button');
+      b.textContent = name;
+      if(name === current) b.className = 'on';
+      b.onclick = () => client.publish(ROOT + id + '/cmd', 'scene:' + name);
+      $('scenes').append(b);
+    }
+  });
+  let saved = '';
+  try { saved = localStorage.getItem('regie-id') || ''; } catch {}
+  $('id').value = /^\d{5}$/.test(query) ? query : saved;
+  $('id').oninput = join;
+  join();
+}
+</script>
+</body>
+</html>
