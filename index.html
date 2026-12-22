@@ -3,230 +3,307 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Régie</title>
+<title>Régie OBS</title>
 <style>
-:root{--bg:#f2f1f6;--card:#fff;--ink:#191622;--live:#d92d3a;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#121016;--card:#23202b;--ink:#f3f1f8}}
+:root{color-scheme:light dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
-main{max-width:70rem;margin:auto;padding:.6rem}
-input,select,button{font:inherit;color:var(--ink);background:var(--card);border:2px solid transparent;border-radius:10px;padding:.6rem}
-input,select{width:100%}
-button{font-weight:700;cursor:pointer;overflow-wrap:anywhere}
-button.on{background:var(--live);color:#fff}
-img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px}
-#pgm{border:4px solid var(--live)}
-.row{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0}.row>button{flex:1 1 9rem}
-#scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr));gap:.6rem}
-#scenes.small{grid-template-columns:1fr 1fr}
-#scenes button{padding:4px}#scenes button.on{border-color:var(--live)}
-.son{display:grid;grid-template-columns:8rem 1fr;gap:.5rem;align-items:center;margin:.4rem 0}
-h2{font-size:1.1rem;margin:1rem 0 .3rem}
-body.obs{background:transparent}
-#info{position:fixed;left:8px;top:8px;background:#000c;color:#fff;padding:6px 12px;border-radius:6px}
+body{margin:0;padding:8px;font:15px system-ui,sans-serif}
+button,input,select{font:inherit;padding:9px;min-width:0}
+h2{font-size:16px;margin:16px 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.row input{flex:1 1 160px}
+.pp{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;display:block}
+.grid{display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.tile{border:3px solid #8886;padding:0;background:none;cursor:pointer;overflow:hidden}
+.tile span{display:block;padding:4px}
+.pv{border-color:#1a9d4b}.pg{border-color:#d22}
+.audio{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-bottom:12px}
+.audio input,.audio meter{grid-column:1/-1;width:100%;padding:0}
+.off{background:#d22;color:#fff}
+iframe{width:100%;height:420px;border:1px solid #8886}
+@media(min-width:900px){
+ main{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<main>
-  <input id="id" inputmode="numeric" maxlength="5" placeholder="Ton ID à 5 chiffres" aria-label="ID à 5 chiffres">
-  <p id="status" role="status"></p>
-  <div id="panel" hidden>
-    <img id="pgm" alt="Vue à l’antenne">
-    <div class="row" id="outs"></div>
-    <h2>Scènes</h2>
-    <div class="row"><button id="zoom">Grandes / petites vues</button><button id="multi">Charger les scènes sur le PC</button></div>
-    <div id="scenes"></div>
-    <h2>Transition</h2><select id="trans"></select>
-    <h2>Son</h2><div id="audio"></div>
-    <h2>Sources de la scène à l’antenne</h2><div class="row" id="items"></div>
-  </div>
+<form id="login" class="row">
+ <input id="url" placeholder="ws://localhost:4455 ou wss://…" required>
+ <input id="pass" type="password" placeholder="Mot de passe WebSocket">
+ <button>Connecter</button>
+</form>
+<p id="status">Déconnecté</p>
+
+<main id="app" hidden>
+<div>
+ <div class="row"><button id="live">Lancer le live</button> <span id="time"></span></div>
+ <div class="pp">
+  <div><h2>Preview</h2><img id="prev" alt="Preview"></div>
+  <div><h2>Antenne</h2><img id="prog" alt="Antenne"></div>
+ </div>
+ <p class="row">
+  <button id="cut">Coupe</button><button id="fade">Fondu</button><button id="go">Transition actuelle</button>
+ </p>
+ <h2>Scènes (toucher pour mettre en preview)</h2>
+ <div id="scenes" class="grid"></div>
+ <h2>Caméras</h2>
+ <div id="cams" class="grid"></div>
+</div>
+<div>
+ <h2>Audio</h2>
+ <div id="audio"></div>
+ <h2>Chat</h2>
+ <div class="row">
+  <select id="platform"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select>
+  <input id="chan" placeholder="Nom de chaîne ou ID de la vidéo">
+  <button id="chatBtn">Afficher</button>
+ </div>
+ <p><a id="pop" target="_blank" rel="noopener" hidden>Ouvrir le chat dans un onglet</a></p>
+ <iframe id="chat" title="Chat" hidden></iframe>
+</div>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/js-sha256/0.9.0/sha256.min.js"></script>
 <script>
-const BROKER = 'wss://broker.emqx.io:8084/mqtt';
-const ROOT = 'regie-obs-v3/';
-const query = location.search.slice(1).split('&')[0];
-const cut = location.href.indexOf('&ws=');
-let password = cut < 0 ? '' : location.href.slice(cut + 4);
-try { password = decodeURIComponent(password); } catch {}
 const $ = id => document.getElementById(id);
-window.obsstudio ? obsSide(query, password.trim()) : phone();
+const store = {
+  get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
+};
+let ws, n = 0, pending = {}, preview = '', program = '', live = false, ready = false, retry;
+const tiles = {scenes: new Map(), cams: new Map()}, audio = new Map();
 
-function obsSide(id, pass){
-  document.body.className = 'obs';
-  document.body.innerHTML = '<div id="info"></div>';
-  const note = (t, ms) => {
-    $('info').textContent = t; $('info').hidden = false;
-    if(ms) setTimeout(() => $('info').hidden = true, ms);
-  };
-  if(!/^\d{5}$/.test(id)) return note('Ajoute ?12345 (ton ID) à la fin de l’adresse.');
-  const topic = ROOT + id + '/';
-  const client = mqtt.connect(BROKER);
-  const ALLOWED = ['SetCurrentProgramScene','StartStream','StopStream','StartRecord','StopRecord','ToggleRecordPause','StartReplayBuffer','SaveReplayBuffer','ToggleVirtualCam','ToggleInputMute','SetInputVolume','SetSceneItemEnabled','SetCurrentSceneTransition','OpenVideoMixProjector'];
-  let ws, ready = false, watched = 0, n = 0, names = [], current = '', turn = 0;
-  const pending = {};
-  const hash = async t => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))));
-  const ask = (requestType, requestData) => new Promise(ok => {
-    if(!ready) return ok(null);
+function call(requestType, requestData = {}) {
+  return new Promise((ok, ko) => {
+    if (!ws || ws.readyState !== 1) return ko(new Error('Non connecté'));
     const requestId = String(++n);
-    pending[requestId] = ok;
-    setTimeout(() => { delete pending[requestId]; ok(null); }, 4000);
-    ws.send(JSON.stringify({op:6, d:{requestType, requestId, requestData}}));
+    pending[requestId] = {ok, ko};
+    ws.send(JSON.stringify({op: 6, d: {requestType, requestId, requestData}}));
   });
-  async function state(){
-    const list = await ask('GetSceneList');
-    if(!list) return;
-    names = list.scenes.map(x => x.sceneName).reverse();
-    current = list.currentProgramSceneName;
-    const [stream, record, replay, cam, trans, inputs, items, stats] = await Promise.all([
-      ask('GetStreamStatus'), ask('GetRecordStatus'), ask('GetReplayBufferStatus'), ask('GetVirtualCamStatus'),
-      ask('GetSceneTransitionList'), ask('GetInputList'), ask('GetSceneItemList', {sceneName:current}), ask('GetStats')]);
-    const audio = (await Promise.all((inputs?.inputs || []).map(async ({inputName}) => {
-      const mute = await ask('GetInputMute', {inputName});
-      if(!mute) return null;
-      const vol = await ask('GetInputVolume', {inputName});
-      return {name:inputName, muted:mute.inputMuted, vol:vol?.inputVolumeMul ?? 1};
-    }))).filter(Boolean);
-    client.publish(topic + 'state', JSON.stringify({scenes:names, current, stream, record, replay, cam, audio, stats,
-      trans:trans?.transitions.map(t => t.transitionName) || [], tr:trans?.currentSceneTransitionName,
-      items:items?.sceneItems.map(i => ({id:i.sceneItemId, name:i.sourceName, on:i.sceneItemEnabled})).reverse() || []}));
-  }
-  async function shot(sceneName, width){
-    const r = await ask('GetSourceScreenshot', {sourceName:sceneName, imageFormat:'jpg', imageWidth:width, imageCompressionQuality:55});
-    if(r) client.publish(topic + (width > 400 ? 'pgm' : 'shot'), JSON.stringify({name:sceneName, img:r.imageData}));
-  }
-  (async function loop(){
-    if(ready && Date.now() - watched < 12000){
-      await shot(current, 640);
-      for(let i = 0; i < 2 && names.length; i++) await shot(names[turn++ % names.length], 384);
-      await state();
-    }
-    setTimeout(loop, 800);
-  })();
-  function connect(){
-    ws = new WebSocket('ws://127.0.0.1:4455');
-    ws.onmessage = async e => {
-      const {op, d} = JSON.parse(e.data);
-      if(op === 0){
-        const auth = d.authentication && await hash(await hash(pass + d.authentication.salt) + d.authentication.challenge);
-        ws.send(JSON.stringify({op:1, d:{rpcVersion:1, authentication:auth, eventSubscriptions:4}}));
-      } else if(op === 2){ ready = true; state(); note('Régie ' + id + ' connectée', 6000); }
-      else if(op === 5) state();
-      else if(op === 7) pending[d.requestId]?.(d.requestStatus.result ? d.responseData || {} : null);
-    };
-    ws.onclose = e => {
-      ready = false;
-      note(e.code === 4009 ? 'WebSocket : désactive l’authentification.' : 'WebSocket OBS introuvable : menu Outils.');
-      setTimeout(connect, 5000);
-    };
-  }
-  connect();
-  client.on('connect', () => client.subscribe(topic + 'cmd'));
-  client.on('message', async (t, data) => {
-    watched = Date.now();
-    const {r, d} = JSON.parse(data.toString());
-    if(ALLOWED.includes(r)){ await ask(r, d); setTimeout(state, 300); }
-  });
+}
+const say = t => $('status').textContent = t;
+const act = (type, data) => call(type, data).catch(e => say('Erreur : ' + e.message));
+const b64 = s => btoa(String.fromCharCode(...new Uint8Array(sha256.arrayBuffer(s))));
+
+function connect() {
+  clearTimeout(retry);
+  if (ws) { ws.onclose = null; ws.close(); }
+  ready = false;
+  say('Connexion…');
+  try { ws = new WebSocket($('url').value.trim()); }
+  catch { return say('Adresse refusée. Sur GitHub Pages, utilisez wss:// (ou ws://localhost sur le PC d’OBS).'); }
+  ws.onmessage = async ({data}) => {
+    const {op, d} = JSON.parse(data);
+    if (op === 0) {
+      const msg = {rpcVersion: 1, eventSubscriptions: 2047 | 65536};
+      if (d.authentication) {
+        const a = d.authentication;
+        msg.authentication = b64(b64($('pass').value + a.salt) + a.challenge);
+      }
+      ws.send(JSON.stringify({op: 1, d: msg}));
+    } else if (op === 2) {
+      ready = true;
+      say('Connecté');
+      $('app').hidden = false;
+      await init();
+    } else if (op === 7) {
+      const p = pending[d.requestId];
+      delete pending[d.requestId];
+      if (!p) return;
+      d.requestStatus.result ? p.ok(d.responseData || {}) : p.ko(new Error(d.requestStatus.comment || d.requestType));
+    } else if (op === 5) onEvent(d.eventType, d.eventData || {});
+  };
+  ws.onclose = e => {
+    Object.values(pending).forEach(p => p.ko(new Error('Connexion perdue')));
+    pending = {};
+    $('app').hidden = true;
+    if (e.code === 4009) return say('Mot de passe incorrect.');
+    say(ready ? 'Connexion perdue, nouvel essai…' : 'Connexion impossible. Vérifiez l’adresse et le serveur WebSocket d’OBS.');
+    if (ready) retry = setTimeout(connect, 3000);
+  };
 }
 
-function phone(){
-  const client = mqtt.connect(BROKER);
-  let id = '', seen = 0, shots = {}, cards = {}, drawn = {}, touching = false, armed = '', last;
-  const say = t => $('status').textContent = t;
-  const send = (r, d) => id && client.publish(ROOT + id + '/cmd', JSON.stringify({r, d}));
-  function join(){
-    if(id) client.unsubscribe(ROOT + id + '/+');
-    id = ''; shots = {}; drawn = {}; seen = 0;
-    $('panel').hidden = true;
-    if(!/^\d{5}$/.test($('id').value)) return say('Entre tes 5 chiffres.');
-    id = $('id').value;
-    try { localStorage.setItem('regie-id', id); } catch {}
-    say('Recherche d’OBS…');
-    if(client.connected) client.subscribe([ROOT + id + '/state', ROOT + id + '/pgm', ROOT + id + '/shot'], () => send('watch'));
-  }
-  function button(parent, label, on, action, confirm){
-    const b = document.createElement('button');
-    b.textContent = label;
-    if(on) b.className = 'on';
-    b.onclick = () => {
-      if(!confirm || armed === label){ armed = ''; return action(); }
-      armed = label; b.textContent = 'Confirmer ?';
-      setTimeout(() => { if(armed === label){ armed = ''; drawn = {}; } }, 3000);
-    };
-    $(parent).append(b);
-    return b;
-  }
-  // ne redessine une zone que si elle a changé
-  function zone(el, value, build){
-    const key = JSON.stringify(value);
-    if(drawn[el] === key) return;
-    drawn[el] = key; $(el).replaceChildren(); build();
-  }
-  function draw(s){
-    const live = s.stream?.outputActive, rec = s.record?.outputActive, paused = s.record?.outputPaused;
-    const lost = s.stream?.outputTotalFrames ? (100 * s.stream.outputSkippedFrames / s.stream.outputTotalFrames).toFixed(1) : 0;
-    say((live ? '🔴 En live ' + s.stream.outputTimecode.slice(0,8) + ', ' + lost + ' % d’images perdues' : 'Hors ligne') +
-      (rec ? '. Enregistrement ' + s.record.outputTimecode.slice(0,8) : '') +
-      (s.stats ? '. ' + Math.round(s.stats.activeFps) + ' i/s, CPU ' + Math.round(s.stats.cpuUsage) + ' %' : ''));
-    if(!armed) zone('outs', [live, rec, paused, s.replay?.outputActive, s.cam?.outputActive], () => {
-      button('outs', live ? 'Arrêter le live' : 'Lancer le live', live, () => send(live ? 'StopStream' : 'StartStream'), true);
-      button('outs', rec ? 'Arrêter l’enregistrement' : 'Enregistrer', rec, () => send(rec ? 'StopRecord' : 'StartRecord'), true);
-      if(rec) button('outs', paused ? 'Reprendre' : 'Pause', paused, () => send('ToggleRecordPause'));
-      if(s.replay) button('outs', s.replay.outputActive ? 'Sauver le replay' : 'Activer le replay', false,
-        () => send(s.replay.outputActive ? 'SaveReplayBuffer' : 'StartReplayBuffer'));
-      if(s.cam) button('outs', 'Caméra virtuelle', s.cam.outputActive, () => send('ToggleVirtualCam'));
-    });
-    zone('scenes', [s.scenes, s.current], () => {
-      cards = {};
-      for(const name of s.scenes){
-        const b = button('scenes', '', name === s.current, () => send('SetCurrentProgramScene', {sceneName:name}));
-        const img = cards[name] = document.createElement('img');
-        img.alt = '';
-        if(shots[name]) img.src = shots[name];
-        b.append(img, name);
-      }
-    });
-    zone('trans', [s.trans, s.tr], () => s.trans.forEach(t => $('trans').add(new Option(t, t, false, t === s.tr))));
-    if(!touching) zone('audio', s.audio, () => s.audio.forEach(a => {
-      const row = document.createElement('div'), range = document.createElement('input');
-      row.className = 'son'; row.id = 'son' + $('audio').children.length;
-      $('audio').append(row);
-      button(row.id, (a.muted ? '🔇 ' : '🔊 ') + a.name, a.muted, () => send('ToggleInputMute', {inputName:a.name}));
-      Object.assign(range, {type:'range', min:0, max:1, step:.01, value:Math.cbrt(a.vol), ariaLabel:'Volume ' + a.name});
-      range.onpointerdown = () => touching = true;
-      range.onpointerup = range.onpointercancel = range.onchange = () => touching = false;
-      range.oninput = () => send('SetInputVolume', {inputName:a.name, inputVolumeMul:Math.min(1, range.value ** 3)});
-      row.append(range);
-    }));
-    zone('items', [s.current, s.items], () => s.items.forEach(i =>
-      button('items', (i.on ? '👁 ' : 'Masqué : ') + i.name, false, () => send('SetSceneItemEnabled', {sceneName:s.current, sceneItemId:i.id, sceneItemEnabled:!i.on}))));
-  }
-  client.on('connect', join);
-  client.on('message', (t, data) => {
-    if(!t.startsWith(ROOT + id + '/')) return;
-    const m = JSON.parse(data.toString());
-    seen = Date.now();
-    if(t.endsWith('/state')){ $('panel').hidden = false; draw(m); }
-    else {
-      shots[m.name] = m.img;
-      if(t.endsWith('/pgm')) $('pgm').src = m.img;
-      if(cards[m.name]) cards[m.name].src = m.img;
-    }
-  });
-  setInterval(() => {
-    if(document.hidden) return;
-    send('watch');
-    if(id && seen && Date.now() - seen > 12000) say('⚠️ OBS ne répond plus : l’affichage n’est plus à jour.');
-  }, 4000);
-  $('trans').onchange = () => send('SetCurrentSceneTransition', {transitionName:$('trans').value});
-  $('zoom').onclick = () => $('scenes').classList.toggle('small');
-  $('multi').onclick = () => send('OpenVideoMixProjector', {videoMixType:'OBS_WEBSOCKET_VIDEO_MIX_TYPE_MULTIVIEW', monitorIndex:-1});
-  let saved = '';
-  try { saved = localStorage.getItem('regie-id') || ''; } catch {}
-  $('id').value = /^\d{5}$/.test(query) ? query : saved;
-  $('id').oninput = join;
-  join();
+async function init() {
+  try {
+    const s = await call('GetStudioModeEnabled');
+    if (!s.studioModeEnabled) await call('SetStudioModeEnabled', {studioModeEnabled: true});
+    await loadScenes();
+    await loadInputs();
+    setLive((await call('GetStreamStatus')).outputActive);
+  } catch (e) { say('Erreur : ' + e.message); }
 }
+
+function tile(group, name, click) {
+  const b = document.createElement('button'), img = new Image(), label = document.createElement('span');
+  b.className = 'tile'; img.alt = ''; label.textContent = name;
+  b.append(img, label); b.onclick = click;
+  $(group).append(b);
+  tiles[group].set(name, {b, img});
+}
+
+async function loadScenes() {
+  const r = await call('GetSceneList');
+  program = r.currentProgramSceneName;
+  preview = r.currentPreviewSceneName || program;
+  $('scenes').replaceChildren(); tiles.scenes.clear();
+  r.scenes.reverse().forEach(({sceneName}) =>
+    tile('scenes', sceneName, () => act('SetCurrentPreviewScene', {sceneName})));
+  mark();
+}
+
+// Met en preview la scène la plus simple qui contient la caméra
+async function pickCam(name) {
+  let best;
+  for (const sceneName of tiles.scenes.keys()) {
+    const {sceneItems} = await call('GetSceneItemList', {sceneName});
+    if (sceneItems.some(i => i.sourceName === name) && (!best || sceneItems.length < best.count))
+      best = {sceneName, count: sceneItems.length};
+  }
+  best ? act('SetCurrentPreviewScene', {sceneName: best.sceneName}) : say(name + ' n’est dans aucune scène.');
+}
+
+async function loadInputs() {
+  const {inputs} = await call('GetInputList');
+  $('cams').replaceChildren(); tiles.cams.clear();
+  $('audio').replaceChildren(); audio.clear();
+  for (const {inputName, inputKind} of inputs) {
+    if (/dshow_input|av_capture|avcapture|v4l2|ndi|decklink|droidcam|ffmpeg_source|vlc_source/i.test(inputKind))
+      tile('cams', inputName, () => pickCam(inputName).catch(e => say(e.message)));
+    try {
+      const vol = await call('GetInputVolume', {inputName});
+      const mute = await call('GetInputMute', {inputName});
+      addAudio(inputName, vol.inputVolumeDb, mute.inputMuted);
+    } catch {} // source sans audio
+  }
+}
+
+function addAudio(inputName, db, muted) {
+  const box = document.createElement('div'); box.className = 'audio';
+  const label = document.createElement('span');
+  const btn = document.createElement('button');
+  const range = document.createElement('input');
+  const meter = document.createElement('meter');
+  Object.assign(range, {type: 'range', min: -60, max: 0, step: 0.5});
+  Object.assign(meter, {min: -60, max: 0, low: -20, high: -9, optimum: -40, value: -60});
+  const item = {
+    volume(v) { range.value = v; label.textContent = `${inputName} : ${v <= -60 ? '-∞' : v.toFixed(1)} dB`; },
+    mute(m) { btn.textContent = m ? 'Coupé' : 'Actif'; btn.classList.toggle('off', m); },
+    meter
+  };
+  range.oninput = () => {
+    const v = Number(range.value);
+    item.volume(v);
+    act('SetInputVolume', {inputName, inputVolumeDb: v <= -60 ? -100 : v});
+  };
+  btn.onclick = () => act('ToggleInputMute', {inputName});
+  item.volume(Math.max(db, -60)); item.mute(muted);
+  box.append(label, btn, range, meter);
+  $('audio').append(box);
+  audio.set(inputName, item);
+}
+
+function mark() {
+  for (const [name, {b}] of tiles.scenes) {
+    b.classList.toggle('pg', name === program);
+    b.classList.toggle('pv', name === preview && name !== program);
+  }
+}
+
+function setLive(on) {
+  live = on;
+  $('live').textContent = on ? 'Couper le live' : 'Lancer le live';
+  $('live').classList.toggle('off', on);
+  if (!on) $('time').textContent = 'Hors antenne';
+}
+
+let reload;
+function onEvent(type, e) {
+  if (type === 'CurrentProgramSceneChanged') { program = e.sceneName; mark(); }
+  else if (type === 'CurrentPreviewSceneChanged') { preview = e.sceneName; mark(); }
+  else if (type === 'StreamStateChanged') setLive(e.outputActive);
+  else if (type === 'InputVolumeChanged') audio.get(e.inputName)?.volume(Math.max(e.inputVolumeDb, -60));
+  else if (type === 'InputMuteStateChanged') audio.get(e.inputName)?.mute(e.inputMuted);
+  else if (type === 'InputVolumeMeters') {
+    for (const i of e.inputs) {
+      const item = audio.get(i.inputName);
+      const peak = Math.max(0, ...i.inputLevelsMul.map(c => c[1]));
+      if (item) item.meter.value = peak ? Math.max(-60, 20 * Math.log10(peak)) : -60;
+    }
+  } else if (/^(SceneCreated|SceneRemoved|SceneNameChanged|InputCreated|InputRemoved|InputNameChanged|CurrentSceneCollectionChanged)$/.test(type)) {
+    clearTimeout(reload);
+    reload = setTimeout(init, 500);
+  }
+}
+
+async function shot(sourceName, img, width) {
+  if (!sourceName) return;
+  try {
+    const r = await call('GetSourceScreenshot', {sourceName, imageFormat: 'jpg', imageWidth: width, imageCompressionQuality: 50});
+    img.src = r.imageData;
+  } catch {}
+}
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const active = () => ready && ws.readyState === 1 && !document.hidden;
+
+(async function monitors() {
+  for (;;) {
+    if (active()) await Promise.all([shot(preview, $('prev'), 480), shot(program, $('prog'), 480)]);
+    await pause(200);
+  }
+})();
+(async function thumbnails() {
+  for (;;) {
+    if (active()) for (const group of Object.values(tiles))
+      for (const [name, {img}] of [...group]) await shot(name, img, 240);
+    await pause(1000);
+  }
+})();
+setInterval(async () => {
+  if (!active() || !live) return;
+  try {
+    const s = await call('GetStreamStatus');
+    $('time').textContent = `En direct ${s.outputTimecode.split('.')[0]}, ${s.outputSkippedFrames} images perdues`;
+  } catch {}
+}, 1000);
+
+$('login').onsubmit = e => { e.preventDefault(); store.set('url', $('url').value); connect(); };
+$('live').onclick = () => {
+  if (confirm(live ? 'Couper le live ?' : 'Lancer le live ?')) act(live ? 'StopStream' : 'StartStream');
+};
+$('go').onclick = () => act('TriggerStudioModeTransition');
+async function transition(kind) {
+  try {
+    const {transitions} = await call('GetSceneTransitionList');
+    const t = transitions.find(t => t.transitionKind === kind);
+    if (!t) return say('Cette transition n’existe pas dans OBS.');
+    await call('SetCurrentSceneTransition', {transitionName: t.transitionName});
+    await call('TriggerStudioModeTransition');
+  } catch (e) { say('Erreur : ' + e.message); }
+}
+$('cut').onclick = () => transition('cut_transition');
+$('fade').onclick = () => transition('fade_transition');
+
+function showChat() {
+  const p = $('platform').value, id = $('chan').value.trim();
+  if (!id) return;
+  store.set('platform', p); store.set('chan', id);
+  const v = encodeURIComponent(id), host = location.hostname;
+  $('chat').src = p === 'twitch'
+    ? `https://www.twitch.tv/embed/${v}/chat?parent=${host}`
+    : `https://www.youtube.com/live_chat?v=${v}&embed_domain=${host}`;
+  $('pop').href = p === 'twitch'
+    ? `https://www.twitch.tv/popout/${v}/chat`
+    : `https://www.youtube.com/live_chat?is_popout=1&v=${v}`;
+  $('chat').hidden = $('pop').hidden = false;
+}
+$('chatBtn').onclick = showChat;
+
+$('url').value = store.get('url') || 'ws://localhost:4455';
+$('platform').value = store.get('platform') || 'twitch';
+$('chan').value = store.get('chan');
+showChat();
 </script>
 </body>
-</html>
+</html>v
