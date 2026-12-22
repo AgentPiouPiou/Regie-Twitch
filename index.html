@@ -18,7 +18,7 @@ img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;display:bloc
 .tile{border:3px solid #8886;padding:0;background:none;cursor:pointer;overflow:hidden}
 .tile span{display:block;padding:4px}
 .pv{border-color:#1a9d4b}.pg{border-color:#d22}
-.audio{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-bottom:12px}
+.audio{display:grid;grid-template-columns:1fr auto auto;gap:4px 8px;margin-bottom:12px}
 .audio input,.audio meter{grid-column:1/-1;width:100%;padding:0}
 .off{background:#d22;color:#fff}
 iframe{width:100%;height:420px;border:1px solid #8886}
@@ -30,7 +30,7 @@ iframe{width:100%;height:420px;border:1px solid #8886}
 </head>
 <body>
 <form id="login" class="row">
- <input id="url" placeholder="ws://localhost:4455 ou wss://…" required>
+ <input id="url" placeholder="wss://mon-pc.exemple.ts.net" required>
  <input id="pass" type="password" placeholder="Mot de passe WebSocket">
  <button>Connecter</button>
 </form>
@@ -39,15 +39,27 @@ iframe{width:100%;height:420px;border:1px solid #8886}
 <main id="app" hidden>
 <div>
  <div class="row"><button id="live">Lancer le live</button> <span id="time"></span></div>
+ <div class="row">
+  <button id="studio">Mode studio</button>
+  <button id="rec">Enregistrer</button>
+  <button id="recPause">Pause enregistrement</button>
+  <button id="vcam">Caméra virtuelle</button>
+  <button id="replay">Tampon de relecture</button>
+  <button id="replaySave">Sauver le replay</button>
+ </div>
  <div class="pp">
-  <div><h2>Preview</h2><img id="prev" alt="Preview"></div>
+  <div id="prevBox"><h2>Preview</h2><img id="prev" alt="Preview"></div>
   <div><h2>Antenne</h2><img id="prog" alt="Antenne"></div>
  </div>
  <p class="row">
-  <button id="cut">Coupe</button><button id="fade">Fondu</button><button id="go">Transition actuelle</button>
+  <button id="cut">Coupe</button><button id="fade">Fondu</button><button id="go">Transition</button>
+  <select id="trans" aria-label="Transition"></select>
+  <input id="dur" type="number" min="50" step="50" placeholder="Durée (ms)" aria-label="Durée en ms">
  </p>
- <h2>Scènes (toucher pour mettre en preview)</h2>
+ <h2>Scènes</h2><button id="renScene">Renommer la scène sélectionnée</button>
  <div id="scenes" class="grid"></div>
+ <h2>Sources de la scène sélectionnée</h2>
+ <div id="items" class="row"></div>
  <h2>Caméras</h2>
  <div id="cams" class="grid"></div>
 </div>
@@ -55,6 +67,8 @@ iframe{width:100%;height:420px;border:1px solid #8886}
  <h2>Audio</h2>
  <div id="audio"></div>
  <h2>Chat</h2>
+ <p><button id="chatToggle"></button></p>
+ <div id="chatBox">
  <div class="row">
   <select id="platform"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select>
   <input id="chan" placeholder="Nom de chaîne ou ID de la vidéo">
@@ -62,6 +76,7 @@ iframe{width:100%;height:420px;border:1px solid #8886}
  </div>
  <p><a id="pop" target="_blank" rel="noopener" hidden>Ouvrir le chat dans un onglet</a></p>
  <iframe id="chat" title="Chat" hidden></iframe>
+ </div>
 </div>
 </main>
 
@@ -72,7 +87,7 @@ const store = {
   get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
 };
-let ws, n = 0, pending = {}, preview = '', program = '', live = false, ready = false, retry;
+let ws, n = 0, pending = {}, preview = '', program = '', live = false, studio = false, ready = false, retry;
 const tiles = {scenes: new Map(), cams: new Map()}, audio = new Map();
 
 function call(requestType, requestData = {}) {
@@ -127,11 +142,11 @@ function connect() {
 
 async function init() {
   try {
-    const s = await call('GetStudioModeEnabled');
-    if (!s.studioModeEnabled) await call('SetStudioModeEnabled', {studioModeEnabled: true});
+    setStudio((await call('GetStudioModeEnabled')).studioModeEnabled);
     await loadScenes();
     await loadInputs();
     setLive((await call('GetStreamStatus')).outputActive);
+    await loadExtras();
   } catch (e) { say('Erreur : ' + e.message); }
 }
 
@@ -149,8 +164,9 @@ async function loadScenes() {
   preview = r.currentPreviewSceneName || program;
   $('scenes').replaceChildren(); tiles.scenes.clear();
   r.scenes.reverse().forEach(({sceneName}) =>
-    tile('scenes', sceneName, () => act('SetCurrentPreviewScene', {sceneName})));
+    tile('scenes', sceneName, () => selectScene(sceneName)));
   mark();
+  await loadItems();
 }
 
 // Met en preview la scène la plus simple qui contient la caméra
@@ -161,7 +177,7 @@ async function pickCam(name) {
     if (sceneItems.some(i => i.sourceName === name) && (!best || sceneItems.length < best.count))
       best = {sceneName, count: sceneItems.length};
   }
-  best ? act('SetCurrentPreviewScene', {sceneName: best.sceneName}) : say(name + ' n’est dans aucune scène.');
+  best ? selectScene(best.sceneName) : say(name + ' n’est dans aucune scène.');
 }
 
 async function loadInputs() {
@@ -199,7 +215,13 @@ function addAudio(inputName, db, muted) {
   };
   btn.onclick = () => act('ToggleInputMute', {inputName});
   item.volume(Math.max(db, -60)); item.mute(muted);
-  box.append(label, btn, range, meter);
+  const ren = document.createElement('button');
+  ren.textContent = 'Renommer';
+  ren.onclick = () => {
+    const newInputName = prompt('Nouveau nom', inputName)?.trim();
+    if (newInputName && newInputName !== inputName) act('SetInputName', {inputName, newInputName});
+  };
+  box.append(label, ren, btn, range, meter);
   $('audio').append(box);
   audio.set(inputName, item);
 }
@@ -218,10 +240,68 @@ function setLive(on) {
   if (!on) $('time').textContent = 'Hors antenne';
 }
 
+const target = () => studio ? preview : program;
+const selectScene = sceneName =>
+  act(studio ? 'SetCurrentPreviewScene' : 'SetCurrentProgramScene', {sceneName});
+
+function setStudio(on) {
+  studio = on;
+  $('studio').textContent = on ? 'Désactiver le mode studio' : 'Activer le mode studio';
+  for (const id of ['prevBox', 'cut', 'fade', 'go']) $(id).hidden = !on;
+}
+
+async function loadItems() {
+  const sceneName = target();
+  if (!sceneName) return;
+  const {sceneItems} = await call('GetSceneItemList', {sceneName});
+  if (sceneName !== target()) return;
+  $('items').replaceChildren(...sceneItems.reverse().map(i => {
+    const b = document.createElement('button');
+    b.textContent = (i.sceneItemEnabled ? 'Visible : ' : 'Masquée : ') + i.sourceName;
+    if (!i.sceneItemEnabled) b.className = 'off';
+    b.onclick = () => act('SetSceneItemEnabled',
+      {sceneName, sceneItemId: i.sceneItemId, sceneItemEnabled: !i.sceneItemEnabled});
+    return b;
+  }));
+}
+
+function toggleState(id, on, start, stop) {
+  $(id).textContent = on ? stop : start;
+  $(id).classList.toggle('off', on);
+}
+const setRec = on => {
+  toggleState('rec', on, 'Enregistrer', 'Arrêter l’enregistrement');
+  $('recPause').hidden = !on;
+};
+const setVcam = on => toggleState('vcam', on, 'Démarrer la caméra virtuelle', 'Arrêter la caméra virtuelle');
+const setReplay = on => {
+  toggleState('replay', on, 'Démarrer le tampon de relecture', 'Arrêter le tampon de relecture');
+  $('replaySave').hidden = !on;
+};
+
+async function loadExtras() {
+  for (const [type, id, set] of [['GetRecordStatus', 'rec', setRec],
+      ['GetVirtualCamStatus', 'vcam', setVcam], ['GetReplayBufferStatus', 'replay', setReplay]]) {
+    try { set((await call(type)).outputActive); $(id).hidden = false; }
+    catch { set(false); $(id).hidden = true; } // non disponible dans OBS
+  }
+  const r = await call('GetSceneTransitionList');
+  $('trans').replaceChildren(...r.transitions.map(t => new Option(t.transitionName)));
+  $('trans').value = r.currentSceneTransitionName;
+}
+
 let reload;
 function onEvent(type, e) {
-  if (type === 'CurrentProgramSceneChanged') { program = e.sceneName; mark(); }
-  else if (type === 'CurrentPreviewSceneChanged') { preview = e.sceneName; mark(); }
+  if (type === 'CurrentProgramSceneChanged') { program = e.sceneName; mark(); loadItems().catch(() => {}); }
+  else if (type === 'StudioModeStateChanged') {
+    setStudio(e.studioModeEnabled); preview = program; init();
+  }
+  else if (/^SceneItem(EnableStateChanged|Created|Removed|ListReindexed)$/.test(type)) loadItems().catch(() => {});
+  else if (type === 'RecordStateChanged') setRec(e.outputActive);
+  else if (type === 'VirtualcamStateChanged') setVcam(e.outputActive);
+  else if (type === 'ReplayBufferStateChanged') setReplay(e.outputActive);
+  else if (type === 'CurrentSceneTransitionChanged') $('trans').value = e.transitionName;
+  else if (type === 'CurrentPreviewSceneChanged') { preview = e.sceneName; mark(); loadItems().catch(() => {}); }
   else if (type === 'StreamStateChanged') setLive(e.outputActive);
   else if (type === 'InputVolumeChanged') audio.get(e.inputName)?.volume(Math.max(e.inputVolumeDb, -60));
   else if (type === 'InputMuteStateChanged') audio.get(e.inputName)?.mute(e.inputMuted);
@@ -249,7 +329,7 @@ const active = () => ready && ws.readyState === 1 && !document.hidden;
 
 (async function monitors() {
   for (;;) {
-    if (active()) await Promise.all([shot(preview, $('prev'), 480), shot(program, $('prog'), 480)]);
+    if (active()) await Promise.all([shot(studio ? preview : null, $('prev'), 480), shot(program, $('prog'), 480)]);
     await pause(200);
   }
 })();
@@ -299,11 +379,34 @@ function showChat() {
   $('chat').hidden = $('pop').hidden = false;
 }
 $('chatBtn').onclick = showChat;
+let chatOn = store.get('chatOn') !== 'non';
+function setChat(on) {
+  chatOn = on;
+  store.set('chatOn', on ? 'oui' : 'non');
+  $('chatBox').hidden = !on;
+  $('chatToggle').textContent = on ? 'Désactiver le chat' : 'Afficher le chat';
+  if (on) showChat();
+  else { $('chat').removeAttribute('src'); $('chat').hidden = true; }
+}
+$('chatToggle').onclick = () => setChat(!chatOn);
+$('studio').onclick = () => act('SetStudioModeEnabled', {studioModeEnabled: !studio});
+$('rec').onclick = () => { if (confirm('Démarrer ou arrêter l’enregistrement ?')) act('ToggleRecord'); };
+$('recPause').onclick = () => act('ToggleRecordPause');
+$('vcam').onclick = () => act('ToggleVirtualCam');
+$('replay').onclick = () => act('ToggleReplayBuffer');
+$('replaySave').onclick = () => act('SaveReplayBuffer');
+$('trans').onchange = () => act('SetCurrentSceneTransition', {transitionName: $('trans').value});
+$('dur').onchange = () => act('SetCurrentSceneTransitionDuration', {transitionDuration: Number($('dur').value)});
+$('renScene').onclick = () => {
+  const sceneName = target();
+  const newSceneName = prompt('Nouveau nom de la scène', sceneName)?.trim();
+  if (newSceneName && newSceneName !== sceneName) act('SetSceneName', {sceneName, newSceneName});
+};
 
-$('url').value = store.get('url') || 'ws://localhost:4455';
+$('url').value = store.get('url');
 $('platform').value = store.get('platform') || 'twitch';
 $('chan').value = store.get('chan');
-showChat();
+setChat(chatOn);
 </script>
 </body>
-</html>v
+</html>
