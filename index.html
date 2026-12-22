@@ -5,41 +5,39 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Régie OBS</title>
 <style>
-:root{color-scheme:light dark}
-*{box-sizing:border-box}
-body{margin:0;padding:8px;font:15px system-ui,sans-serif}
-button,input,select{font:inherit;padding:9px;min-width:0}
-h2{font-size:16px;margin:16px 0 6px}
-.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.row input{flex:1 1 160px}
-.pp{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;display:block}
-.grid{display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
-.tile{border:3px solid #8886;padding:0;background:none;cursor:pointer;overflow:hidden}
-.tile span{display:block;padding:4px}
-.pv{border-color:#1a9d4b}.pg{border-color:#d22}
-.audio{display:grid;grid-template-columns:1fr auto auto;gap:4px 8px;margin-bottom:12px}
+:root{color-scheme:dark;--bg:#10141f;--p:#1b2233;--b:#2b3550;--a:#6d5dfc}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;gap:6px;padding:6px;background:var(--bg);color:#eef;font:13px system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--b);border:1px solid #3d4868;border-radius:8px;padding:6px 8px;min-width:0}
+button{cursor:pointer}button:hover{border-color:var(--a)}
+h2{font-size:13px;margin:0 0 6px}
+.row{display:flex;gap:6px;align-items:center}.row input{flex:1}
+#status{margin:0;color:#9aa6c8}
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+section{background:var(--p);border:1px solid var(--b);border-radius:12px;padding:8px;overflow:auto;min-height:0;min-width:0}
+section[data-tab]{flex:1;display:none}section.show{display:block}
+#mon{flex:none}
+.pp{display:flex;gap:6px}.pp>div{flex:1;min-width:0}
+img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px;display:block}
+.grid{display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+.tile{padding:0;overflow:hidden}.tile span{display:block;padding:3px}
+.list{display:flex;flex-direction:column;gap:3px;margin-bottom:6px}.list button{text-align:left}
+.list .sel,.list .pg{background:var(--a)}.list .pv{background:#1f7a4a}
+.line{display:flex;gap:3px}.line button:first-child{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.audio{display:grid;grid-template-columns:1fr auto auto;gap:4px;margin-bottom:10px}
 .audio input,.audio meter{grid-column:1/-1;width:100%;padding:0}
-.off{background:#d22;color:#fff}
-iframe{width:100%;height:420px;border:1px solid #8886}
-[hidden]{display:none!important}
-
-:root{color-scheme:dark}
-body{background:#181c22;color:#eee}
-main{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
-section{background:#252b34;padding:8px;border-radius:4px;min-width:0}
-section h2{margin:0 0 8px}
-.list{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow:auto;margin-bottom:6px}
-.list button{text-align:left;border:0;background:none;color:inherit}
-.list .sel,.list .pg{background:#2f55a8}
-.list .pv{background:#1f6b41}
-.line{display:flex;gap:2px}.line button:first-child{flex:1}
-#cmds button,#cmds select,#cmds input{width:100%;margin-bottom:4px}
-dialog{width:min(520px,95vw);background:#252b34;color:inherit}
+.off{background:#d5304f!important}
+#cmds select,#cmds input,#cmds button{width:100%;margin-bottom:4px}
+iframe{width:100%;height:calc(100% - 100px);min-height:150px;border:0}
+nav{display:flex;gap:4px}nav button{flex:1;padding:6px 0;font-size:18px}nav .sel{background:var(--a)}
+dialog{width:min(520px,95vw);max-height:90dvh;background:var(--p);color:#eef;border:1px solid var(--a);border-radius:12px}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px}label>:last-child{width:55%}
 @media(min-width:900px){
- main{grid-template-columns:repeat(5,minmax(0,1fr))}
- .wide{grid-column:1/-1}
- #camDock{grid-column:span 3}#chatDock{grid-column:span 2}
+ nav{display:none}
+ main{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:minmax(0,1.3fr) minmax(0,1fr)}
+ section[data-tab]{display:block}
+ #mon{grid-column:span 4}#chatDock{grid-column:span 2;grid-row:1;grid-column-start:5}#mon{grid-row:1}
+ #mon img{max-height:calc(52vh - 90px)}
 }
 </style>
 </head>
@@ -52,30 +50,30 @@ dialog{width:min(520px,95vw);background:#252b34;color:inherit}
 <p id="status">Déconnecté</p>
 
 <main id="app" hidden>
-<section class="wide">
+<section id="mon">
  <div class="pp">
   <div id="prevBox"><h2>Preview</h2><img id="prev" alt="Preview"></div>
   <div><h2>Antenne</h2><img id="prog" alt="Antenne"></div>
  </div>
  <span id="time"></span>
 </section>
-<section><h2>Scènes</h2>
+<section data-tab="scenes" class="show"><h2>🎬 Scènes</h2>
  <div id="scenes" class="list"></div>
- <button id="addScene">Ajouter</button> <button id="delScene">Supprimer</button> <button id="renScene">Renommer</button>
+ <button id="addScene" title="Ajouter" aria-label="Ajouter">➕</button> <button id="delScene" title="Supprimer" aria-label="Supprimer">🗑️</button> <button id="renScene" title="Renommer" aria-label="Renommer">✏️</button>
 </section>
-<section><h2>Sources</h2>
+<section data-tab="sources"><h2>🧩 Sources</h2>
  <div id="items" class="list"></div>
- <button id="addSrc">Ajouter</button> <button id="delSrc">Retirer</button>
- <button id="up">Monter</button> <button id="down">Descendre</button>
- <button id="props">Propriétés</button> <button id="filters">Filtres</button>
+ <button id="addSrc" title="Ajouter" aria-label="Ajouter">➕</button> <button id="delSrc" title="Retirer" aria-label="Retirer">🗑️</button>
+ <button id="up" title="Monter" aria-label="Monter">⬆️</button> <button id="down" title="Descendre" aria-label="Descendre">⬇️</button>
+ <button id="props" title="Propriétés" aria-label="Propriétés">⚙️</button> <button id="filters" title="Filtres" aria-label="Filtres">🪄</button>
 </section>
-<section><h2>Mélangeur audio</h2><div id="audio"></div></section>
-<section id="cmds"><h2>Transitions</h2>
+<section data-tab="audio"><h2>🎚️ Audio</h2><div id="audio"></div></section>
+<section id="cmds" data-tab="regie"><h2>✨ Transitions</h2>
  <select id="trans" aria-label="Transition"></select>
  <input id="dur" type="number" min="50" step="50" placeholder="Durée (ms)" aria-label="Durée en ms">
  <button id="go">Transition</button><button id="cut">Coupe</button><button id="fade">Fondu</button>
 </section>
-<section id="cmds2"><h2>Commandes</h2>
+<section data-tab="regie"><h2>🕹️ Commandes</h2>
  <div class="list">
  <button id="live">Lancer le live</button>
  <button id="rec">Enregistrer</button>
@@ -86,8 +84,8 @@ dialog{width:min(520px,95vw);background:#252b34;color:inherit}
  <button id="studio">Mode studio</button>
  </div>
 </section>
-<section id="camDock"><h2>Caméras</h2><div id="cams" class="grid"></div></section>
-<section id="chatDock"><h2>Chat</h2>
+<section data-tab="cams"><h2>📷 Caméras</h2><div id="cams" class="grid"></div></section>
+<section id="chatDock" data-tab="chat"><h2>💬 Chat</h2>
  <button id="chatToggle"></button>
  <div id="chatBox">
   <div class="row">
@@ -99,6 +97,7 @@ dialog{width:min(520px,95vw);background:#252b34;color:inherit}
   <iframe id="chat" title="Chat" hidden></iframe>
  </div>
 </section>
+<nav><button data-go="scenes" title="Scènes" aria-label="Scènes">🎬</button><button data-go="sources" title="Sources" aria-label="Sources">🧩</button><button data-go="audio" title="Audio" aria-label="Audio">🎚️</button><button data-go="regie" title="Régie" aria-label="Régie">🕹️</button><button data-go="cams" title="Caméras" aria-label="Caméras">📷</button><button data-go="chat" title="Chat" aria-label="Chat">💬</button></nav>
 </main>
 <dialog id="dlg"><h2 id="dlgTitle"></h2><div id="dlgBody" class="list"></div><button id="dlgClose">Fermer</button></dialog>
 
@@ -128,9 +127,13 @@ function connect() {
   clearTimeout(retry);
   if (ws) { ws.onclose = null; ws.close(); }
   ready = false;
+  let u;
+  try { u = new URL($('url').value.trim()); } catch {}
+  if (!u || u.protocol !== 'wss:' || /^(localhost|127\.|0\.0\.0\.0|\[::1?\])/.test(u.hostname))
+    return say('Entrez l’adresse distante en wss:// (localhost n’est pas accepté).');
   say('Connexion…');
   try { ws = new WebSocket($('url').value.trim()); }
-  catch { return say('Adresse refusée. Sur GitHub Pages, utilisez wss:// (ou ws://localhost sur le PC d’OBS).'); }
+  catch { return say('Adresse refusée.'); }
   ws.onmessage = async ({data}) => {
     const {op, d} = JSON.parse(data);
     if (op === 0) {
@@ -144,6 +147,7 @@ function connect() {
       ready = true;
       say('Connecté');
       $('app').hidden = false;
+      $('login').hidden = true;
       await init();
     } else if (op === 7) {
       const p = pending[d.requestId];
@@ -156,6 +160,7 @@ function connect() {
     Object.values(pending).forEach(p => p.ko(new Error('Connexion perdue')));
     pending = {};
     $('app').hidden = true;
+    $('login').hidden = false;
     if (e.code === 4009) return say('Mot de passe incorrect.');
     say(ready ? 'Connexion perdue, nouvel essai…' : 'Connexion impossible. Vérifiez l’adresse et le serveur WebSocket d’OBS.');
     if (ready) retry = setTimeout(connect, 3000);
@@ -227,7 +232,7 @@ function addAudio(inputName, db, muted) {
   Object.assign(meter, {min: -60, max: 0, low: -20, high: -9, optimum: -40, value: -60});
   const item = {
     volume(v) { range.value = v; label.textContent = `${inputName} : ${v <= -60 ? '-∞' : v.toFixed(1)} dB`; },
-    mute(m) { btn.textContent = m ? 'Coupé' : 'Actif'; btn.classList.toggle('off', m); },
+    mute(m) { btn.textContent = m ? '🔇' : '🔊'; btn.classList.toggle('off', m); },
     meter
   };
   range.oninput = () => {
@@ -238,7 +243,7 @@ function addAudio(inputName, db, muted) {
   btn.onclick = () => act('ToggleInputMute', {inputName});
   item.volume(Math.max(db, -60)); item.mute(muted);
   const ren = document.createElement('button');
-  ren.textContent = 'Renommer';
+  ren.textContent = '✏️';
   ren.onclick = () => {
     const newInputName = prompt('Nouveau nom', inputName)?.trim();
     if (newInputName && newInputName !== inputName) act('SetInputName', {inputName, newInputName});
@@ -257,7 +262,7 @@ function mark() {
 
 function setLive(on) {
   live = on;
-  $('live').textContent = on ? 'Couper le live' : 'Lancer le live';
+  $('live').textContent = on ? '⏹️ Couper le live' : '🔴 Lancer le live';
   $('live').classList.toggle('off', on);
   if (!on) $('time').textContent = 'Hors antenne';
 }
@@ -284,9 +289,9 @@ async function loadItems() {
     const name = button(i.sourceName, () => { selected = i.sceneItemId; loadItems(); });
     if (selected === i.sceneItemId) name.className = 'sel';
     line.append(name,
-      button(i.sceneItemEnabled ? 'Visible' : 'Masquée', () =>
+      button(i.sceneItemEnabled ? '👁️' : '🚫', () =>
         act('SetSceneItemEnabled', {...ids, sceneItemEnabled: !i.sceneItemEnabled})),
-      button(i.sceneItemLocked ? 'Verrouillée' : 'Libre', () =>
+      button(i.sceneItemLocked ? '🔒' : '🔓', () =>
         act('SetSceneItemLocked', {...ids, sceneItemLocked: !i.sceneItemLocked})));
     return line;
   }));
@@ -320,7 +325,10 @@ async function addSource() {
       const inputName = prompt('Nom de la source', label)?.trim();
       if (!inputName) return;
       $('dlg').close();
-      call('CreateInput', {sceneName, inputName, inputKind}).then(loadInputs).catch(fail);
+      call('CreateInput', {sceneName, inputName, inputKind}).then(async r => {
+        selected = r.sceneItemId;
+        await loadInputs(); await loadItems(); await properties();
+      }).catch(fail);
     });
   });
   const existing = [...inputs.map(i => i.inputName), ...tiles.scenes.keys()]
@@ -332,24 +340,66 @@ async function addSource() {
   dialog('Ajouter une source', [...create, ...existing]);
 }
 
+function field(text, value, change, choices) {
+  const l = document.createElement('label'), isObj = typeof value === 'object';
+  const el = document.createElement(choices ? 'select' : isObj ? 'textarea' : 'input');
+  const color = typeof value === 'number' && /color/.test(text);
+  if (choices) choices.forEach(c => el.add(new Option(c.itemName, c.itemValue)));
+  else if (!isObj) el.type = color ? 'color' : typeof value === 'boolean' ? 'checkbox' : typeof value === 'number' ? 'number' : 'text';
+  const hex = v => '#' + [0, 8, 16].map(n => ((v >>> n) & 255).toString(16).padStart(2, '0')).join('');
+  if (typeof value === 'boolean') el.checked = value;
+  else el.value = color ? hex(value) : isObj ? JSON.stringify(value) : value;
+  el.onchange = () => {
+    let v = el.value;
+    if (typeof value === 'boolean') v = el.checked;
+    else if (color) v = (0xff000000 + parseInt(v.slice(5) + v.slice(3, 5) + v.slice(1, 3), 16)) >>> 0;
+    else if (typeof value === 'number') v = Number(v);
+    else if (isObj) { try { v = JSON.parse(v); } catch { return say('JSON invalide.'); } }
+    change(v);
+  };
+  l.append(text, el);
+  return l;
+}
+
 async function properties() {
-  const inputName = current()?.sourceName;
-  if (!inputName) return say('Sélectionnez une source.');
-  const {inputKind, inputSettings} = await call('GetInputSettings', {inputName});
-  const set = (key, value) => act('SetInputSettings', {inputName, inputSettings: {[key]: value}});
-  const list = {dshow_input: 'video_device_id', wasapi_input_capture: 'device_id', wasapi_output_capture: 'device_id',
-    monitor_capture: 'monitor_id', window_capture: 'window', game_capture: 'window'}[inputKind.replace(/_v\d+$/, '')];
-  if (list) {
-    const r = await call('GetInputPropertiesListPropertyItems', {inputName, propertyName: list});
-    return dialog(inputName, r.propertyItems.map(p => button(p.itemName, () => {
-      set(list, p.itemValue); $('dlg').close();
-    })));
-  }
-  const key = /text/.test(inputKind) ? 'text' : /browser/.test(inputKind) ? 'url'
-    : /image/.test(inputKind) ? 'file' : /ffmpeg/.test(inputKind) ? 'local_file' : null;
-  if (!key) return say('Propriétés à régler sur le PC pour ce type de source.');
-  const value = prompt('Nouvelle valeur (' + key + ')', inputSettings[key] || '');
-  if (value !== null) set(key, value);
+  const item = current();
+  if (!item) return say('Sélectionnez une source.');
+  const inputName = item.sourceName, ids = {sceneName: target(), sceneItemId: item.sceneItemId};
+  const move = sceneItemTransform => act('SetSceneItemTransform', {...ids, sceneItemTransform});
+  const {sceneItemTransform: t} = await call('GetSceneItemTransform', ids);
+  const names = {positionX: 'Position X', positionY: 'Position Y', scaleX: 'Échelle X', scaleY: 'Échelle Y',
+    rotation: 'Rotation', cropLeft: 'Rogner à gauche', cropRight: 'Rogner à droite', cropTop: 'Rogner en haut', cropBottom: 'Rogner en bas'};
+  const nodes = [button('🖥️ Adapter à l’écran', async () => {
+    const v = await call('GetVideoSettings');
+    move({positionX: 0, positionY: 0, rotation: 0, alignment: 5, boundsType: 'OBS_BOUNDS_SCALE_INNER',
+      boundsAlignment: 0, boundsWidth: v.baseWidth, boundsHeight: v.baseHeight});
+  }), button('↔️ Taille libre', () => move({boundsType: 'OBS_BOUNDS_NONE'}))];
+  for (const [key, label] of Object.entries(names))
+    nodes.push(field(label, t[key], v => move({[key]: v})));
+  try {
+    const {inputKind, inputSettings} = await call('GetInputSettings', {inputName});
+    const {defaultInputSettings} = await call('GetInputDefaultSettings', {inputKind});
+    nodes.unshift(field('Nom', inputName, newInputName => {
+      act('SetInputName', {inputName, newInputName}); $('dlg').close();
+    }));
+    for (const [key, value] of Object.entries({...defaultInputSettings, ...inputSettings})) {
+      let choices;
+      try {
+        const r = await call('GetInputPropertiesListPropertyItems', {inputName, propertyName: key});
+        if (r.propertyItems.length) choices = r.propertyItems;
+      } catch {} // ce réglage n'est pas une liste
+      nodes.push(field(key, value, v => act('SetInputSettings', {inputName, inputSettings: {[key]: v}}), choices));
+    }
+    // réglages absents des valeurs par défaut
+    const extra = {image_source: 'file', ffmpeg_source: 'local_file', text_gdiplus: 'text',
+      dshow_input: 'video_device_id'}[inputKind.replace(/_v\d+$/, '')];
+    if (extra && !(extra in inputSettings) && !(extra in defaultInputSettings)) {
+      let choices;
+      try { choices = (await call('GetInputPropertiesListPropertyItems', {inputName, propertyName: extra})).propertyItems; } catch {}
+      nodes.push(field(extra, '', v => act('SetInputSettings', {inputName, inputSettings: {[extra]: v}}), choices));
+    }
+  } catch {} // scène imbriquée ou groupe : position seulement
+  dialog('⚙️ ' + inputName, nodes);
 }
 
 async function showFilters() {
@@ -376,7 +426,7 @@ function toggleState(id, on, start, stop) {
   $(id).classList.toggle('off', on);
 }
 const setRec = on => {
-  toggleState('rec', on, 'Enregistrer', 'Arrêter l’enregistrement');
+  toggleState('rec', on, '⏺️ Enregistrer', '⏹️ Arrêter l’enregistrement');
   $('recPause').hidden = !on;
 };
 const setVcam = on => toggleState('vcam', on, 'Démarrer la caméra virtuelle', 'Arrêter la caméra virtuelle');
@@ -485,6 +535,11 @@ function showChat() {
   $('chat').hidden = $('pop').hidden = false;
 }
 $('chatBtn').onclick = showChat;
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('section[data-tab]').forEach(x => x.classList.toggle('show', x.dataset.tab === b.dataset.go));
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('sel', x === b));
+});
+document.querySelector('nav button').classList.add('sel');
 $('dlgClose').onclick = () => $('dlg').close();
 $('addScene').onclick = () => {
   const sceneName = prompt('Nom de la nouvelle scène')?.trim();
